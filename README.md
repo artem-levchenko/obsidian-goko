@@ -14,8 +14,8 @@ disk.*
 images, videos and documents, and Goko lets you see them instead of reading a
 list of names.
 
-[![Release](https://img.shields.io/github/v/release/artem-levchenko-2/obsidian-goko?style=flat&color=7c3aed&label=release)](https://github.com/artem-levchenko-2/obsidian-goko/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/artem-levchenko-2/obsidian-goko/total?style=flat&color=22c55e)](https://github.com/artem-levchenko-2/obsidian-goko/releases)
+[![Release](https://img.shields.io/github/v/release/artem-levchenko/obsidian-goko?style=flat&color=7c3aed&label=release)](https://github.com/artem-levchenko/obsidian-goko/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/artem-levchenko/obsidian-goko/total?style=flat&color=22c55e)](https://github.com/artem-levchenko/obsidian-goko/releases)
 [![Obsidian](https://img.shields.io/badge/Obsidian-1.13%2B-8b5cf6?style=flat)](https://obsidian.md)
 [![Desktop & mobile](https://img.shields.io/badge/desktop%20%26%20mobile-yes-0ea5e9?style=flat)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-64748b?style=flat)](LICENSE)
@@ -23,8 +23,8 @@ list of names.
 &nbsp;
 
 [![Install](https://img.shields.io/badge/⬇_Install-7c3aed?style=for-the-badge)](#install)
-[![Report a bug](https://img.shields.io/badge/🐞_Report_a_bug-1e293b?style=for-the-badge)](https://github.com/artem-levchenko-2/obsidian-goko/issues/new)
-[![Discuss](https://img.shields.io/badge/💬_Discuss-1e293b?style=for-the-badge)](https://github.com/artem-levchenko-2/obsidian-goko/discussions)
+[![Report a bug](https://img.shields.io/badge/🐞_Report_a_bug-1e293b?style=for-the-badge)](https://github.com/artem-levchenko/obsidian-goko/issues/new)
+[![Discuss](https://img.shields.io/badge/💬_Discuss-1e293b?style=for-the-badge)](https://github.com/artem-levchenko/obsidian-goko/discussions)
 [![Changelog](https://img.shields.io/badge/📋_Changelog-1e293b?style=for-the-badge)](CHANGELOG.md)
 
 </div>
@@ -84,11 +84,11 @@ their own. Add Goko as a beta plugin:
 
 ```
 Settings → BRAT → Add beta plugin
-artem-levchenko-2/obsidian-goko
+artem-levchenko/obsidian-goko
 ```
 
 By hand, download `main.js`, `manifest.json` and `styles.css` from the
-[latest release](https://github.com/artem-levchenko-2/obsidian-goko/releases/latest)
+[latest release](https://github.com/artem-levchenko/obsidian-goko/releases/latest)
 and put them in:
 
 ```
@@ -408,6 +408,6 @@ notices and the statement of what this program is a modified version of.
 <br>
 
 Found a bug or missing something?
-[Open an issue](https://github.com/artem-levchenko-2/obsidian-goko/issues/new) · [Start a discussion](https://github.com/artem-levchenko-2/obsidian-goko/discussions)
+[Open an issue](https://github.com/artem-levchenko/obsidian-goko/issues/new) · [Start a discussion](https://github.com/artem-levchenko/obsidian-goko/discussions)
 
 </div>
