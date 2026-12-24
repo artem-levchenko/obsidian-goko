@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MediaCache } from "../src/core/cache";
+import { CoverFailures } from "../src/core/cover-failures";
 import { scanClipping } from "../src/core/scan";
+import type { ClippingRecord } from "../src/core/scan";
 import {
   COMPACT_COLUMN,
   buildTiles,
@@ -9,8 +11,10 @@ import {
   noteTileHeight,
   pictureOf,
   previewOf,
+  swapsInPlace,
   tilesForRecord,
 } from "../src/core/tile";
+import type { RefusesCover } from "../src/core/tile";
 import { COMBOLANDS_BODY, COMBOLANDS_FM, NOOK_BODY, NOOK_FM } from "./fixtures/clippings";
 
 const COMBO_7 =
@@ -146,21 +150,84 @@ describe("buildTiles", () => {
     expect(tile.filePath).toBe("");
   });
 
-  it("omits a record whose current cover is known to fail", () => {
-    const signature = buildTiles([combolands], new MediaCache())[0].signature;
-    const failed = new Map([["Clippings/C.md", signature]]);
-    expect(buildTiles([combolands], new MediaCache(), failed)).toEqual([]);
+  describe("when a cover cannot be shown", () => {
+    const failing = (...files: string[]): RefusesCover => {
+      const failures = new CoverFailures(() => false);
+      for (const file of files) failures.lost(file);
+      return (tile) => failures.refuses(tile);
+    };
+    const shown = (record: ClippingRecord, cache: MediaCache, refuses: RefusesCover) => {
+      const tiles = buildTiles([record], cache, refuses);
+      expect(tiles).toHaveLength(1);
+      return tiles[0];
+    };
+
+    it("moves a card from a deleted picture to the next one, then to its words", () => {
+      const record = scanClipping("Clippings/P.md", { title: "P" }, "![[a.jpg]]\n![[b.png]]\n");
+      const cache = new MediaCache();
+      expect(shown(record, cache, failing()).filePath).toBe("a.jpg");
+      expect(shown(record, cache, failing("a.jpg")).filePath).toBe("b.png");
+      const words = shown(record, cache, failing("a.jpg", "b.png"));
+      expect(words.kind).toBe("note");
+      expect(words.filePath).toBe("");
+    });
+
+    it("moves a card from a deleted video set as its cover", () => {
+      const record = scanClipping("Clippings/V.md", { title: "V", cover: "clip.mp4" }, "![[b.png]]\n");
+      expect(shown(record, new MediaCache(), failing()).kind).toBe("video");
+      expect(shown(record, new MediaCache(), failing("clip.mp4")).filePath).toBe("b.png");
+      expect(shown(record, new MediaCache(), failing("clip.mp4", "b.png")).kind).toBe("note");
+    });
+
+    it("keeps the still set by hand when its video is gone, and the video when the still is", () => {
+      const record = scanClipping("Clippings/R.md", { title: "R", cover: "still.jpg" }, "![[clip.mp4]]\n");
+      const cache = cacheWith([["clip.mp4", { kind: "video", file: "clip.mp4", thumb: "clip.webp" }]]);
+      const posed = shown(record, cache, failing());
+      expect([posed.kind, posed.posterPath]).toEqual(["video", "still.jpg"]);
+      const still = shown(record, cache, failing("clip.mp4"));
+      expect([still.kind, still.filePath]).toEqual(["image", "still.jpg"]);
+      const video = shown(record, cache, failing("still.jpg"));
+      expect([video.kind, video.posterPath]).toEqual(["video", "clip.webp"]);
+      // The posed cover is a cover of its own, so its failure is too.
+      const failures = new CoverFailures(() => false);
+      failures.add(posed);
+      expect(shown(record, cache, (tile) => failures.refuses(tile)).filePath).toBe("still.jpg");
+    });
+
+    it("leaves the picture out of the reel and of the count too", () => {
+      const body = "![[a.jpg]]\n![[b.png]]\n![[c.heic]]\n";
+      const record = scanClipping("Clippings/P.md", { title: "P" }, body);
+      const cache = new MediaCache();
+      const reel = tilesForRecord(record, cache, failing("a.jpg"));
+      expect(reel.map((tile) => tile.filePath)).toEqual(["b.png"]);
+      expect(mediaCount(record, cache, failing())).toBe(3);
+      // The HEIC has no preview yet, which is not the same as being gone.
+      expect(mediaCount(record, cache, failing("a.jpg"))).toBe(2);
+      expect(mediaCount(record, cache, failing("a.jpg", "b.png"))).toBe(0);
+    });
+
+    it("moves on from a file whose link names it alone and no longer resolves", () => {
+      const body = "![[a.jpg]]\n![[b.png]]\n";
+      const attached = (link: string) => `Attachments/${link}`;
+      const before = scanClipping("Clippings/P.md", { title: "P" }, body, attached);
+      const after = scanClipping("Clippings/P.md", { title: "P" }, body, (link) =>
+        link === "a.jpg" ? null : attached(link)
+      );
+      const refuses = failing("Attachments/a.jpg");
+      expect(shown(before, new MediaCache(), refuses).filePath).toBe("Attachments/b.png");
+      expect(shown(after, new MediaCache(), refuses).filePath).toBe("Attachments/b.png");
+    });
   });
 
-  it("brings a clipping back once its cover changes", () => {
-    const staleSignature = buildTiles([combolands], new MediaCache())[0].signature;
-    const failed = new Map([["Clippings/C.md", staleSignature]]);
+  it("shows a cover archiving has fetched after the remote copy failed", () => {
+    const failures = new CoverFailures(() => false);
+    failures.add(buildTiles([combolands], new MediaCache())[0]);
     // Archiving replaces the dead remote cover with a local file, so the
     // signature changes and the old failure no longer applies.
     const cache = cacheWith([
       [COMBO_7, { file: "F7.jpg", thumb: "", width: 1920, height: 1080 }],
     ]);
-    const tiles = buildTiles([combolands], cache, failed);
+    const tiles = buildTiles([combolands], cache, (tile) => failures.refuses(tile));
     expect(tiles).toHaveLength(1);
     expect(tiles[0].filePath).toBe("F7.jpg");
   });
@@ -668,6 +735,23 @@ describe("tilesForRecord", () => {
     const empty = scanClipping("Clippings/E.md", { title: "E", source: "https://www.youtube.com/watch?v=BZZoL_IoBZs" }, "");
     expect(tilesForRecord(empty, new MediaCache())).toEqual([]);
     expect(buildTiles([empty], new MediaCache())).toHaveLength(1);
+  });
+});
+
+describe("swapsInPlace", () => {
+  const local = { kind: "image", filePath: "a.jpg", remote: false, provisional: true } as const;
+  const remote = { ...local, filePath: "https://example.com/a.jpg", remote: true } as const;
+
+  it("keeps the image where the picture is the same one", () => {
+    expect(swapsInPlace(local, local)).toBe(true);
+    expect(swapsInPlace(remote, { ...local, provisional: false })).toBe(true);
+  });
+
+  it("makes a new card for another picture, whose shape is not known", () => {
+    expect(swapsInPlace(local, { ...local, filePath: "b.jpg" })).toBe(false);
+    expect(swapsInPlace(local, remote)).toBe(false);
+    expect(swapsInPlace(remote, local)).toBe(false);
+    expect(swapsInPlace(local, { ...local, kind: "video" })).toBe(false);
   });
 });
 

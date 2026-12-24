@@ -27,7 +27,7 @@ export class PendingSources {
    * Records an attempt and says whether the wall should paint again.
    *
    * False once the patience for this cover is spent, which is the caller's
-   * cue to treat it as unloadable and drop the tile.
+   * cue to count it as failed, so that the card moves on to its next cover.
    */
   wait(id: string, signature: string): boolean {
     const seen = this.waits.get(id);

@@ -187,6 +187,13 @@ function noteCover(record: ClippingRecord): Cover {
 
 type Cover = Omit<TileModel, "id" | "record" | "signature">;
 
+/** Answers whether a card must pass a cover over: see CoverFailures. */
+export type RefusesCover = (tile: TileModel) => boolean;
+
+function tileOf(record: ClippingRecord, cover: Cover): TileModel {
+  return { id: record.path, record, signature: signatureOf(cover, record), ...cover };
+}
+
 function signatureOf(cover: Cover, record: ClippingRecord): string {
   // A text card paints words rather than a file, so what it paints changes
   // when the words do: the model writing a summary has to repaint it.
@@ -325,13 +332,15 @@ export function coverForMedia(item: CanonicalMedia, cache: MediaCache): MediaOut
     // none until the archiver has the file in its cache and has made one. A
     // PDF, a HEIC or a RAW is painted only through a preview, made the same
     // way; an <img> pointed at the file itself only errors, and the wall
-    // answers an error by dropping the tile for the session, so the clipping
-    // would disappear rather than wait. A GIF could be painted as it stands,
-    // but with no entry nothing says it is still there: deleting one drops
-    // its entry, and an <img> of a file that is gone would take the card off
-    // the wall on every launch, since nothing can adopt it back. The wait is
-    // short where the file exists: every device adopts at launch, when a
-    // note is edited to embed a file, and when the file appears.
+    // answers an error by giving up on that cover until the file appears
+    // anew, so the preview would be made and not shown. A GIF could be
+    // painted as it stands, but with no entry nothing says it is still there:
+    // deleting one drops its entry, and the card would stand empty on every
+    // launch while the wall waits for a file that is gone. The wait is short
+    // where the file exists: every device adopts at launch, when a note is
+    // edited to embed a file, and when the file appears. A jpg or a png has
+    // no entry to go by, so it is painted off its path, and the wall finds
+    // out for itself when it is not there: see CoverFailures.
     if (needsAdopting(item.url, item.kind)) return SKIP;
     return {
       kind: "cover",
@@ -392,10 +401,9 @@ export function coverForMedia(item: CanonicalMedia, cache: MediaCache): MediaOut
  * the GIF moved by itself on a wall whose autoplay is off.
  *
  * A GIF in the vault with no entry is not painted from its path, though it
- * could be: nothing then says the file is still there, and a cover of a
- * deleted GIF would take the card off the wall. The clipping falls back to
- * what it embeds until the archiver adopts the file, as an embedded GIF
- * waits in coverForMedia.
+ * could be: nothing then says the file is still there. The clipping falls
+ * back to what it embeds until the archiver adopts the file, as an embedded
+ * GIF waits in coverForMedia.
  *
  * An extension nothing recognises reads as a picture, which is what every
  * hand-set cover was before there was a choice to make.
@@ -423,18 +431,23 @@ function handCover(record: ClippingRecord, cache: MediaCache): Cover | null {
  * wall. The order is pickCover's: a video pulled from the post itself, then
  * anything inline.
  */
-function movingCover(record: ClippingRecord, cache: MediaCache): Cover | null {
+function movingCover(
+  record: ClippingRecord,
+  cache: MediaCache,
+  usable: (cover: Cover) => boolean
+): Cover | null {
   if (record.source) {
     const fromSource = cache.get(sourceVideoKeyFor(record.source));
     if (fromSource?.file) {
       const cover = localCover(fromSource);
-      if (cover?.kind === "video") return cover;
+      if (cover?.kind === "video" && usable(cover)) return cover;
     }
   }
 
   for (const item of dedupeMedia(record.media)) {
     const outcome = coverForMedia(item, cache);
-    if (outcome.kind === "cover" && outcome.cover.kind === "video") return outcome.cover;
+    if (outcome.kind !== "cover" || outcome.cover.kind !== "video") continue;
+    if (usable(outcome.cover)) return outcome.cover;
   }
   return null;
 }
@@ -448,10 +461,20 @@ function movingCover(record: ClippingRecord, cache: MediaCache): Cover | null {
  * Returns null when the clipping has no picture at all — including while a
  * preview is still being rendered for one. buildTiles answers that with a
  * card of the clipping's own words rather than leaving it off the wall.
+ *
+ * A cover that is refused is passed over like one that is not there, at every
+ * step: the file was deleted, or it did not load, and the clipping has other
+ * pictures, or at least its words.
  */
-function pickCover(record: ClippingRecord, cache: MediaCache): Cover | null {
+function pickCover(
+  record: ClippingRecord,
+  cache: MediaCache,
+  refuses?: RefusesCover
+): Cover | null {
+  const usable = (cover: Cover): boolean => !refuses?.(tileOf(record, cover));
+
   const hand = handCover(record, cache);
-  if (hand) {
+  if (hand && usable(hand)) {
     // A still chosen by hand says which frame to show. It does not say the
     // clipping has stopped being a clip — which is what returning it here
     // used to mean, and why setting a cover on a reel left a card that would
@@ -463,8 +486,15 @@ function pickCover(record: ClippingRecord, cache: MediaCache): Cover | null {
     //
     // A GIF chosen as the cover gives its still: a poster is a frame, and
     // one that moved would play by itself where nothing else does.
-    const moving = hand.kind === "image" && !hand.remote ? movingCover(record, cache) : null;
-    return moving ? { ...moving, posterPath: hand.posterPath || hand.filePath } : hand;
+    const posed = (moving: Cover): Cover => ({
+      ...moving,
+      posterPath: hand.posterPath || hand.filePath,
+    });
+    const moving =
+      hand.kind === "image" && !hand.remote
+        ? movingCover(record, cache, (cover) => usable(posed(cover)))
+        : null;
+    return moving ? posed(moving) : hand;
   }
 
   // A video pulled from the post itself outranks the poster image that page
@@ -473,17 +503,17 @@ function pickCover(record: ClippingRecord, cache: MediaCache): Cover | null {
     const fromSource = cache.get(sourceVideoKeyFor(record.source));
     if (fromSource?.file) {
       const cover = localCover(fromSource);
-      if (cover) return cover;
+      if (cover && usable(cover)) return cover;
     }
   }
 
   const media: CanonicalMedia[] = dedupeMedia(record.media);
 
   // A known video host's page URL (a YouTube /embed/, say) is a document,
-  // not a stream: a <video> pointed at it can only error, and the wall then
-  // drops the tile. The cache records that failure once archiving has tried,
-  // but a vault opened for the first time has no cache at all, so a cover
-  // must never lean on it being there. The page's thumbnail is remembered
+  // not a stream: a <video> pointed at it can only error, and the card would
+  // stand empty until it did. The cache records that failure once archiving
+  // has tried, but a vault opened for the first time has no cache at all, so
+  // a cover must never lean on it being there. The page's thumbnail is remembered
   // instead, to stand in only when no real media follows.
   let pageThumbnail: string | null = null;
   // A picture drawn from an SVG waits for the end, behind the page's own
@@ -492,7 +522,7 @@ function pickCover(record: ClippingRecord, cache: MediaCache): Cover | null {
 
   for (const item of media) {
     const outcome = coverForMedia(item, cache);
-    if (outcome.kind === "cover") {
+    if (outcome.kind === "cover" && usable(outcome.cover)) {
       if (!outcome.cover.isVector) return outcome.cover;
       drawn ??= outcome.cover;
     }
@@ -505,44 +535,40 @@ function pickCover(record: ClippingRecord, cache: MediaCache): Cover | null {
     const pageEntry = cache.get(normalizeUrl(record.source));
     if (pageEntry?.file) {
       const cover = localCover(pageEntry);
-      if (cover && !cover.isVector) return cover;
-      drawn ??= cover;
+      if (cover && usable(cover)) {
+        if (!cover.isVector) return cover;
+        drawn ??= cover;
+      }
     }
     if (!pageEntry?.failed) {
       // Known video hosts resolve to a thumbnail with no page fetch, so those
       // tiles are correct on first paint rather than after a background pass.
       const known = knownHostThumbnail(record.source);
-      if (known) return remoteCover(known.url, "image");
+      const cover = known ? remoteCover(known.url, "image") : null;
+      if (cover && usable(cover)) return cover;
     }
   }
 
-  return pageThumbnail ? remoteCover(pageThumbnail, "image") : drawn;
+  const thumbnail = pageThumbnail ? remoteCover(pageThumbnail, "image") : null;
+  return thumbnail && usable(thumbnail) ? thumbnail : drawn;
 }
 
 /**
- * @param failedSignatures covers that could not be loaded, keyed by note
- * path. Matched on signature rather than path, so a clipping whose cover
- * later changes (archiving replaces a dead remote URL with a local file)
- * comes back instead of staying hidden for the rest of the session.
+ * One tile for every clipping, whatever became of its pictures.
+ *
+ * @param refuses covers known not to show, which are passed over for the next
+ * thing the note holds, and for its own words when nothing is left. A card
+ * used to be left out here when its cover had not loaded, and the clipping
+ * was then in the vault and nowhere on the wall.
  */
 export function buildTiles(
   records: ClippingRecord[],
   cache: MediaCache,
-  failedSignatures?: ReadonlyMap<string, string>
+  refuses?: RefusesCover
 ): TileModel[] {
-  const tiles: TileModel[] = [];
-
-  for (const record of records) {
-    // A clipping with no picture used to be dropped here, which meant the
-    // note existed in the vault and nowhere else. It gets a tile of its own
-    // words instead.
-    const cover = pickCover(record, cache) ?? noteCover(record);
-    const signature = signatureOf(cover, record);
-    if (failedSignatures?.get(record.path) === signature) continue;
-    tiles.push({ id: record.path, record, signature, ...cover });
-  }
-
-  return tiles;
+  return records.map((record) =>
+    tileOf(record, pickCover(record, cache, refuses) ?? noteCover(record))
+  );
 }
 
 /**
@@ -567,24 +593,24 @@ export function buildTiles(
  * the rule pickCover follows: where the clipping has a picture of another
  * kind, its logos and badges would be a reel of noise, and a cover that
  * stood behind them would no longer be the reel's first frame.
+ *
+ * A picture the wall was refused is not here either: it would be an empty
+ * frame, and the first one, where the card has moved on to the next.
  */
 export function tilesForRecord(
   record: ClippingRecord,
-  cache: MediaCache
+  cache: MediaCache,
+  refuses?: RefusesCover
 ): TileModel[] {
   const tiles: TileModel[] = [];
-  const vectors = pickCover(record, cache)?.isVector === true;
+  const vectors = pickCover(record, cache, refuses)?.isVector === true;
 
   for (const item of dedupeMedia(record.media)) {
     const outcome = coverForMedia(item, cache);
     if (outcome.kind !== "cover") continue;
     if (outcome.cover.isVector && !vectors) continue;
-    tiles.push({
-      id: record.path,
-      record,
-      signature: signatureOf(outcome.cover, record),
-      ...outcome.cover,
-    });
+    const tile = tileOf(record, outcome.cover);
+    if (!refuses?.(tile)) tiles.push(tile);
   }
 
   return tiles;
@@ -597,10 +623,43 @@ export function tilesForRecord(
  * image twice — once in `media:` and once in the body — and a badge saying
  * "2" over a single picture is worse than no badge at all. Zero rather than
  * one for the ordinary case, so the caller's test is a truthiness check.
+ *
+ * With `refuses`, a picture the wall cannot show is not counted: one of two
+ * was deleted, and the card stands for the other alone. A picture that has
+ * no cover yet still is, as its preview is on the way.
  */
-export function mediaCount(record: ClippingRecord): number {
-  const count = dedupeMedia(record.media).length;
+export function mediaCount(
+  record: ClippingRecord,
+  cache?: MediaCache,
+  refuses?: RefusesCover
+): number {
+  const media = dedupeMedia(record.media);
+  if (media.length < 2) return 0;
+  if (!cache || !refuses) return media.length;
+  const count = media.filter((item) => {
+    const outcome = coverForMedia(item, cache);
+    return outcome.kind !== "cover" || !refuses(tileOf(record, outcome.cover));
+  }).length;
   return count > 1 ? count : 0;
+}
+
+/**
+ * Whether a card can change its cover by changing the source of the image it
+ * has, which spares it a blink.
+ *
+ * Only where the picture stays the same: archiving has replaced the remote
+ * copy with a file, or the file has been given a still. Another picture has
+ * another shape, and is measured as its image loads; the reel no longer
+ * starts where it did; and an address that refuses it is heard only by an
+ * image that is listening. So another picture is a new card.
+ */
+export function swapsInPlace(
+  painted: Pick<TileModel, "kind" | "filePath" | "remote">,
+  next: Pick<TileModel, "kind" | "filePath" | "remote" | "provisional">
+): boolean {
+  if (painted.kind !== "image" || next.kind !== "image") return false;
+  if (painted.filePath === next.filePath) return true;
+  return painted.remote && !next.remote && !next.provisional;
 }
 
 /**

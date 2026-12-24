@@ -3,6 +3,7 @@ import { dedupeMedia } from "./normalize";
 import { ClippingRecord } from "./scan";
 import { effectiveGrid, filterByGrid } from "./spaces";
 import { buildTiles } from "./tile";
+import type { RefusesCover, TileModel } from "./tile";
 
 export interface DiagnosticsInput {
   version: string;
@@ -12,8 +13,8 @@ export interface DiagnosticsInput {
   registered: string[];
   records: ClippingRecord[];
   cache: MediaCache;
-  /** The wall's session drop list: note path → the signature that failed. */
-  unloadable: Array<[string, string]>;
+  /** Which covers the open wall passes over, having failed to show them. */
+  refuses: RefusesCover;
   /** True when the open wall has an ad-hoc filter applied on top. */
   filtered: boolean;
 }
@@ -24,12 +25,11 @@ export interface DiagnosticsInput {
  * did. Written for pasting out of a phone: the wall's whole pipeline runs
  * blind on mobile, where there is no console to ask, and every stage a tile
  * can silently leave — an unregistered grid name, a cover that resolved to
- * nothing, a source the wall dropped after an error — is named here with the
+ * nothing, a source the wall gave up on after an error — is named here with the
  * evidence beside it.
  */
 export function buildDiagnostics(input: DiagnosticsInput): string {
   const registered = new Set(input.registered);
-  const failed = new Map(input.unloadable);
   const lines: string[] = [];
 
   lines.push(`Goko ${input.version} on ${input.platform}`);
@@ -38,7 +38,7 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
   if (input.filtered) lines.push(`NOTE: an ad-hoc filter is active on this wall`);
 
   const inGrid = filterByGrid(input.records, input.activeGrid, input.home, registered);
-  const tiles = buildTiles(inGrid, input.cache, failed);
+  const tiles = buildTiles(inGrid, input.cache, input.refuses);
   lines.push(
     `records: ${input.records.length} scanned, ${inGrid.length} in this grid, ${tiles.length} tiled`
   );
@@ -53,25 +53,22 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
     }
   }
 
-  for (const record of inGrid) {
-    const own = buildTiles([record], input.cache);
-    if (own.length === 0) {
-      lines.push(`NO COVER: "${record.path}"`);
-      describeMedia(record, input.cache, lines);
-      continue;
-    }
-    const tile = own[0];
-    const dropped = failed.get(record.path) === tile.signature;
-    const shape = `${tile.kind} ${tile.remote ? "remote" : "local"} ${tile.filePath}`;
-    if (dropped) {
-      lines.push(`DROPPED: "${record.path}" cover failed to load: ${shape}`);
-      describeMedia(record, input.cache, lines);
+  for (const shown of tiles) {
+    const { record } = shown;
+    const [first] = buildTiles([record], input.cache);
+    if (first.signature === shown.signature) {
+      lines.push(`ok: "${record.path}" -> ${shape(shown)}`);
     } else {
-      lines.push(`ok: "${record.path}" -> ${shape}`);
+      lines.push(`FAILED: "${record.path}" could not show ${shape(first)} -> ${shape(shown)}`);
+      describeMedia(record, input.cache, lines);
     }
   }
 
   return lines.join("\n");
+}
+
+function shape(tile: TileModel): string {
+  return `${tile.kind} ${tile.remote ? "remote" : "local"} ${tile.filePath}`;
 }
 
 function describeMedia(record: ClippingRecord, cache: MediaCache, lines: string[]): void {

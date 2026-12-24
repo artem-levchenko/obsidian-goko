@@ -258,7 +258,12 @@ export class VisionService {
    * picture and nothing at all for an article, whose cover it only was.
    */
   private async describeOne(record: ClippingRecord): Promise<true | false | string> {
-    const [tile] = buildTiles([record], this.archiver.cache);
+    // Past a picture that is no longer in the vault, to the one the card shows.
+    const [tile] = buildTiles(
+      [record],
+      this.archiver.cache,
+      (cover) => !cover.remote && this.app.vault.getFileByPath(normalizePath(cover.filePath)) === null
+    );
     const imagePath = tile
       ? pickImage(tile, (file) => this.archiver.cache.byFile(file)?.thumb || undefined)
       : null;

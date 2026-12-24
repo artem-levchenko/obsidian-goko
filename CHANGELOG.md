@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clip through an API key. Goko allowed a reply so short that the thinking
   could use it up and no description came back, and it sent OpenAI a
   setting those models refuse.
+- A card stays on the wall when its picture or video cannot be shown. If you
+  delete the file, or the link to it breaks, the card moves on to the next
+  thing the note holds, and shows its title when nothing is left. The card
+  used to disappear, on every launch, although the clipping was still in
+  your vault. When the file comes back, or sync brings it after its note,
+  the card shows it again. A folder's card does the same with the covers it
+  is made of.
 
 ## [1.0.12] - 2026-10-26
 

@@ -404,7 +404,7 @@ export default class GokoPlugin extends Plugin {
           registered: this.settings.grids.map((grid) => grid.name),
           records: this.index.records(),
           cache: this.archiver.cache,
-          unloadable: state?.unloadable ?? [],
+          refuses: state?.refuses ?? (() => false),
           filtered: state?.filtered ?? false,
         });
         await navigator.clipboard.writeText(report);

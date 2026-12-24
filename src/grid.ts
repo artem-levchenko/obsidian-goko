@@ -40,7 +40,14 @@ import type { Rect } from "./core/selection";
 import { setGlyph } from "./glyph";
 import type { PlaceChip } from "./core/places";
 import type { TileModel } from "./core/tile";
-import { mediaCount, noteText, noteTileHeight, previewOf, showsPlayMark } from "./core/tile";
+import {
+  mediaCount,
+  noteText,
+  noteTileHeight,
+  previewOf,
+  showsPlayMark,
+  swapsInPlace,
+} from "./core/tile";
 import { domainOf } from "./core/scan";
 import { extensionOf } from "./core/formats";
 import { segmentIndex } from "./core/carousel";
@@ -201,6 +208,8 @@ interface TileElement {
   id: string;
   signature: string;
   kind: string;
+  /** The cover the media element shows, or null when it shows none. */
+  cover: TileModel | null;
   /**
    * The clipping's other pictures, resolved once on mount. Empty for the
    * ordinary card, which is most of them, so scrubbing costs a length check.
@@ -350,12 +359,17 @@ export class GridRenderer {
   private focusedId: string | null = null;
 
   onRendered: () => void = () => {};
-  onSourceFailed: (id: string, signature: string) => void = () => {};
+  onSourceFailed: (tile: TileModel) => void = () => {};
   /**
    * A cover whose file the vault could not resolve, which is not the same as
    * one that failed to load. See PendingSources.
    */
-  onSourcePending: (id: string, signature: string) => void = () => {};
+  onSourcePending: (tile: TileModel) => void = () => {};
+  /**
+   * A file the vault could not resolve where the card can be painted without
+   * it: the still of a video, or one picture of a folder's collage.
+   */
+  onFileMissing: (path: string) => void = () => {};
   onSelectionChanged: (ids: string[]) => void = () => {};
   onDeleteRequested: (ids: string[]) => void = () => {};
   onPropertiesRequested: (ids: string[]) => void = () => {};
@@ -2087,6 +2101,10 @@ export class GridRenderer {
    */
   reelFor: ((model: TileModel) => TileModel[]) | null = null;
 
+  /** How many pictures a card says it holds, which the view narrows to those
+      that can be shown. */
+  countFor: (model: TileModel) => number = (model) => mediaCount(model.record);
+
   /**
    * Paints the frame the pointer is over, treating the card's width as a row
    * of invisible segments.
@@ -2374,6 +2392,7 @@ export class GridRenderer {
       id: "",
       signature: "",
       kind: "",
+      cover: null,
       reel: [],
       frame: 0,
       dots: null,
@@ -2516,6 +2535,7 @@ export class GridRenderer {
     tile.signature = "";
     tile.kind = "";
     tile.media = null;
+    tile.cover = null;
     // Cleared with the rest: a recycled card that kept a reel would scrub
     // through another clipping's pictures.
     tile.reel = [];
@@ -2544,7 +2564,7 @@ export class GridRenderer {
    * the bitmap loses that race even though the image loaded and will paint on
    * demand. So a rejected image that has pixels is revealed anyway; one still
    * loading gets its reveal from `load`; one with no pixels really did fail,
-   * and the error listener drops the tile.
+   * and the error listener moves the card on.
    */
   private revealWhenDecoded(image: HTMLImageElement): void {
     const reveal = () => {
@@ -2622,6 +2642,41 @@ export class GridRenderer {
     icon.addEventListener("load", () => mark.addClass("has-icon"), { once: true });
     icon.addEventListener("error", () => icon.remove(), { once: true });
     icon.src = `https://${host}/favicon.ico`;
+  }
+
+  /**
+   * Has the next paint build again whatever was painted without this file, or
+   * with a half of it. The cover is the same one, so its signature is too,
+   * and the card would be left as it is.
+   */
+  repaintFile(path: string): void {
+    const uses = (tile: TileModel): boolean => tile.filePath === path || tile.posterPath === path;
+    for (const [id, element] of this.mounted) {
+      const model = this.byId.get(id);
+      if (!model || !uses(model)) continue;
+      element.signature = "";
+      element.cover = null;
+    }
+    for (const [id, root] of this.mountedFolders) {
+      if (this.folderById.get(id)?.members.some(uses)) root.dataset.signature = "";
+    }
+  }
+
+  /**
+   * The cover an image was showing when it failed.
+   *
+   * An image is kept when archiving swaps its source, so the cover it was
+   * mounted with may not be the one it holds, and the new one is swapped in
+   * only once it has decoded. Blaming whichever is current would give up on
+   * a local file for the failure of the remote copy it replaces.
+   */
+  private coverShownBy(image: HTMLImageElement, mounted: TileModel): TileModel {
+    const now = this.byId.get(mounted.id);
+    if (!now || now.signature === mounted.signature) return mounted;
+    const holds =
+      image.src === this.sourceFor(now.posterPath, false) ||
+      image.src === this.sourceFor(now.filePath, now.remote);
+    return holds ? now : mounted;
   }
 
   private swapImage(image: HTMLImageElement, next: string): void {
@@ -2788,17 +2843,18 @@ export class GridRenderer {
     // resourceUrl gives "" for a vault path it has no file for, which is what
     // an attachment written moments ago looks like until the file registry
     // catches up. Mounting that sets src="" and fires error, and the tile is
-    // then dropped as a broken cover for the whole session — over a race the
+    // then given up on as a broken cover for the whole session — over a race the
     // next paint wins. Leave the signature unstamped so there is a next paint,
     // and let the view decide how long to keep waiting.
     if (!original && model.kind !== "note") {
       element.root.empty();
       element.media = null;
+      element.cover = null;
       element.id = model.id;
       element.root.dataset.tileId = model.id;
       element.kind = model.kind;
       element.signature = "";
-      this.onSourcePending(model.id, model.signature);
+      this.onSourcePending(model);
       return;
     }
 
@@ -2806,8 +2862,8 @@ export class GridRenderer {
     // with a local one) swaps in place rather than rebuilding the tile.
     if (
       element.id === model.id &&
-      element.kind === "image" &&
-      model.kind === "image" &&
+      element.cover &&
+      swapsInPlace(element.cover, model) &&
       element.media instanceof HTMLImageElement
     ) {
       const image = element.media;
@@ -2821,6 +2877,7 @@ export class GridRenderer {
         delete image.dataset.animatedSrc;
       }
       element.signature = model.signature;
+      element.cover = model;
       return;
     }
 
@@ -2830,6 +2887,7 @@ export class GridRenderer {
     element.kind = model.kind;
     element.root.empty();
     element.media = null;
+    element.cover = model;
     element.reel = [];
     element.frame = 0;
     element.dots = null;
@@ -2857,7 +2915,7 @@ export class GridRenderer {
     // Opposite corners, because they answer different questions and one card
     // can raise both: the left says what kind of thing this is when it is not
     // simply a picture, the right says how many pictures are inside.
-    const held = mediaCount(model.record);
+    const held = this.countFor(model);
     if (model.isDocument || showsPlayMark(model)) {
       const marks = frame.createDiv({ cls: "goko-marks" });
       // The only document format so far, and naming it is the point: PDF is
@@ -2889,6 +2947,7 @@ export class GridRenderer {
       video.playsInline = true;
       video.preload = model.remote ? "metadata" : "none";
       if (still && !model.remote) video.poster = still;
+      else if (model.posterPath && !model.remote) this.onFileMissing(model.posterPath);
       if (model.remote) video.src = original;
       else video.dataset.src = original;
 
@@ -2901,7 +2960,7 @@ export class GridRenderer {
       }
       video.addEventListener(
         "error",
-        () => this.onSourceFailed(model.id, model.signature),
+        () => this.onSourceFailed(model),
         { once: true }
       );
       // A poster paints immediately; without one, wait for the first frame.
@@ -2936,12 +2995,17 @@ export class GridRenderer {
         );
       }
 
-      // A remote cover can 403 on a hotlink-protected host. Drop the tile
-      // rather than leaving a broken image in the wall.
+      // A remote cover can 403 on a hotlink-protected host. The card moves on
+      // to its next cover rather than leaving a broken image in the wall.
       image.addEventListener(
         "error",
         () => {
-          if (image.isConnected) this.onSourceFailed(model.id, model.signature);
+          if (!image.isConnected) return;
+          const failed = this.coverShownBy(image, model);
+          // This listener is spent, so the next cover gets an element of its
+          // own, listening again, instead of being swapped into this one.
+          if (element.signature === failed.signature) element.cover = null;
+          this.onSourceFailed(failed);
         },
         { once: true }
       );
@@ -3172,6 +3236,11 @@ export class GridRenderer {
 
       const still = this.sourceFor(member.posterPath, false);
       const original = this.sourceFor(member.filePath, member.remote);
+      if (!original) {
+        slot.addClass("is-broken");
+        this.onFileMissing(member.filePath);
+        return;
+      }
       if (member.kind === "video") {
         const video = slot.createEl("video");
         video.muted = true;
@@ -3179,6 +3248,7 @@ export class GridRenderer {
         video.playsInline = true;
         video.preload = member.remote ? "metadata" : "none";
         if (still && !member.remote) video.poster = still;
+        else if (member.posterPath && !member.remote) this.onFileMissing(member.posterPath);
         if (member.remote) video.src = original;
         else video.dataset.src = original;
       } else {
@@ -3192,7 +3262,14 @@ export class GridRenderer {
           image.dataset.stillSrc = still;
           image.dataset.animatedSrc = original;
         }
-        image.addEventListener("error", () => slot.addClass("is-broken"), { once: true });
+        image.addEventListener(
+          "error",
+          () => {
+            slot.addClass("is-broken");
+            if (image.isConnected) this.onSourceFailed(member);
+          },
+          { once: true }
+        );
       }
     });
 

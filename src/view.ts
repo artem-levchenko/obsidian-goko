@@ -10,6 +10,7 @@ import {
   ItemView,
   Notice,
   Platform,
+  TAbstractFile,
   TFile,
   WorkspaceLeaf,
   normalizePath,
@@ -86,7 +87,7 @@ import {
   withHeldValues,
 } from "./core/filter";
 import type { FacetDef, FilterState } from "./core/filter";
-import { PENDING_RETRY_MS, PendingSources } from "./core/pending";
+import { MAX_PENDING_TRIES, PENDING_RETRY_MS, PendingSources } from "./core/pending";
 import { SpaceBar } from "./space-bar";
 import { Sidebar } from "./sidebar";
 import { moveBeside, sidebarModel } from "./core/sidebar";
@@ -113,7 +114,7 @@ import {
   orderedGrids,
 } from "./core/spaces";
 import type { GridSpace } from "./core/spaces";
-import { buildTiles, previewOf, tilesForRecord } from "./core/tile";
+import { buildTiles, mediaCount, previewOf, tilesForRecord } from "./core/tile";
 import { shuffleRecords } from "./index-store";
 import { byUpdated } from "./core/order";
 import type { WallOrder } from "./core/order";
@@ -145,7 +146,8 @@ import type { GridIdea, GridProfile } from "./core/magnets";
 import { parseRules } from "./core/rules";
 import type { Proposal } from "./core/magnets";
 import type { IslandModel, IslandPocketModel, Suggestion } from "./grid";
-import type { TileModel } from "./core/tile";
+import type { RefusesCover, TileModel } from "./core/tile";
+import { CoverFailures } from "./core/cover-failures";
 
 export const VIEW_TYPE_GRID = "goko";
 
@@ -353,12 +355,11 @@ export class GokoView extends ItemView {
    * the band would not be one.
    */
   private aimDropAtCover: (aimed: boolean) => void = () => {};
-  /**
-   * Covers that failed to load, keyed by note path and remembered by
-   * signature. Recording the signature is what lets a clipping return once
-   * archiving gives it a different, working cover.
-   */
-  private unloadable = new Map<string, string>();
+  /** Covers this wall could not show, which their cards pass over. */
+  private failures = new CoverFailures(
+    (path) => this.app.vault.getAbstractFileByPath(normalizePath(path)) !== null
+  );
+  private refusesCover: RefusesCover = (tile) => this.failures.refuses(tile);
   /**
    * How the wall is ordered: by date, or shuffled under a seed. Not persisted.
    * A shuffle is for coming across something forgotten, and a wall that came
@@ -368,7 +369,7 @@ export class GokoView extends ItemView {
   private shuffleSeed = 1;
   /**
    * Covers waiting on a file the vault has not registered yet, kept apart
-   * from `unloadable` because they are not failures: an attachment written a
+   * from `failures` because they are not failures: an attachment written a
    * moment ago resolves to nothing for a beat and then resolves fine.
    */
   private pending = new PendingSources();
@@ -455,7 +456,9 @@ export class GokoView extends ItemView {
     this.grid.setDensity(this.stage());
     this.grid.setTileSlots(this.tileSlots());
     this.grid.setTileCaption(this.plugin.settings.tileTitle);
-    this.grid.reelFor = (model) => tilesForRecord(model.record, this.plugin.archiver.cache);
+    this.grid.reelFor = (model) => this.reelOf(model);
+    this.grid.countFor = (model) =>
+      mediaCount(model.record, this.plugin.archiver.cache, this.refusesCover);
     this.playback = new PlaybackController(this.grid.viewportEl, this.look().autoplayVideo);
 
     // Out of the pointer's way but for its buttons, so a drop, a pan or a
@@ -671,7 +674,7 @@ export class GokoView extends ItemView {
         },
         bytesOf: (model) => this.bytesOf(model),
         resource: (path) => resourceUrl(this.app.vault, path) || path,
-        reelFor: (model) => tilesForRecord(model.record, this.plugin.archiver.cache),
+        reelFor: (model) => this.reelOf(model),
         onSetCoverFrame: (id, frame) => void this.setCoverFrom(id, frame),
         properties: () => this.plugin.settings.cardProperties,
         openMuted: () => this.plugin.settings.openVideosMuted,
@@ -873,7 +876,7 @@ export class GokoView extends ItemView {
       onMediaMenu: (model, x, y) => this.openMediaMenu(model, x, y),
     }, () => this.plugin.settings.cardProperties,
       () => this.plugin.settings.openVideosMuted,
-      (model) => tilesForRecord(model.record, this.plugin.archiver.cache),
+      (model) => this.reelOf(model),
       (key) => isEditable(key, this.editPolicy()));
     this.detail.onClosed = () => {
       this.grid?.focusTile(null);
@@ -928,26 +931,26 @@ export class GokoView extends ItemView {
     this.grid.onDropIntoFolder = (ids, folder) =>
       void this.moveTo(ids, this.activeGrid().name, folder);
 
-    this.grid.onSourceFailed = (id: string, signature: string) => {
-      if (this.unloadable.get(id) === signature) return;
-      this.unloadable.set(id, signature);
+    this.grid.onSourceFailed = (tile) => {
+      if (!this.failures.add(tile)) return;
       this.refresh();
       // A remote cover that will not load is usually a host refusing to be
       // hotlinked, and the archiver fetches without a referrer and gets it.
-      // So rather than leaving the card gone until the background pass comes
-      // round, that pass is asked for now, for this one. The archiver's own
-      // change event brings the card back with the local file.
+      // So rather than leaving the card on its next cover, or on its words,
+      // until the background pass comes round, that pass is asked for now,
+      // for this one. The archiver's own change event gives the card the
+      // local file.
       // Not with downloads turned off: then nothing is fetched that was not
       // asked for, and the card waits for Download all clipping media.
-      const record = this.plugin.index.get(id);
+      const record = this.plugin.index.get(tile.id);
       if (record && this.plugin.settings.archiveOnCreate) void this.plugin.archiver.archiveRecord(record);
     };
 
-    this.grid.onSourcePending = (id: string, signature: string) => {
+    this.grid.onSourcePending = (tile) => {
       // Still worth waiting for: paint again shortly and see if the vault has
       // caught up. Only once its patience is spent does the cover count as
       // one that will never load.
-      if (this.pending.wait(id, signature)) {
+      if (this.pending.wait(tile.id, tile.signature)) {
         window.setTimeout(() => {
           // The view can close inside the wait, and a repaint would then run
           // against a grid that is already gone.
@@ -955,10 +958,43 @@ export class GokoView extends ItemView {
         }, PENDING_RETRY_MS);
         return;
       }
-      if (this.unloadable.get(id) === signature) return;
-      this.unloadable.set(id, signature);
+      if (this.failures.add(tile)) this.refresh();
+    };
+
+    // As patient as with a cover, but there is something to look at in the
+    // meantime, so the wall is painted once at the end of the wait instead
+    // of all through it. A still set by hand then gives way to the video's
+    // own, and a picture in a folder's collage to its clipping's next one.
+    this.grid.onFileMissing = (path) => {
+      window.setTimeout(() => {
+        if (!this.grid) return;
+        const here = this.app.vault.getAbstractFileByPath(normalizePath(path)) !== null;
+        if (here) this.grid.repaintFile(path);
+        if (here || this.failures.lost(path)) this.refresh();
+      }, PENDING_RETRY_MS * MAX_PENDING_TRIES);
+    };
+
+    // A picture deleted while its card is up: the card moves on at once,
+    // rather than keeping what it had painted until it is scrolled away. One
+    // that comes back, or that sync brings after its note, is shown again; one
+    // caught half written was given up on, and is tried again when the rest
+    // of it is there.
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        this.failures.lost(file.path);
+        const shown = (tile: TileModel): boolean =>
+          tile.filePath === file.path || tile.posterPath === file.path;
+        if (this.paintedTiles.some(shown)) this.refresh();
+      })
+    );
+    const found = (file: TAbstractFile): void => {
+      if (!this.failures.found(file.path)) return;
+      this.grid?.repaintFile(file.path);
       this.refresh();
     };
+    this.registerEvent(this.app.vault.on("create", found));
+    this.registerEvent(this.app.vault.on("modify", found));
+    this.registerEvent(this.app.vault.on("rename", found));
 
     this.plugin.index.onChange(() => this.refresh());
     this.plugin.archiver.onChange(() => this.refresh());
@@ -2189,7 +2225,7 @@ export class GokoView extends ItemView {
       this.gridIdea = null;
     }
 
-    const tiles = buildTiles(this.ordered(due), this.plugin.archiver.cache, this.unloadable);
+    const tiles = buildTiles(this.ordered(due), this.plugin.archiver.cache, this.refusesCover);
     this.paintedTiles = tiles;
 
     this.paintHeader();
@@ -2270,7 +2306,9 @@ export class GokoView extends ItemView {
 
     const home = this.plugin.settings.homeGridName;
     const record = this.plugin.index.records().find((entry) => entry.path === path);
-    const [tile] = record ? buildTiles([record], this.plugin.archiver.cache) : [];
+    const [tile] = record
+      ? buildTiles([record], this.plugin.archiver.cache, this.refusesCover)
+      : [];
 
     // No tile yet means the cover is still resolving, so whether the rules
     // admit it cannot be judged. Where it went still can, and is the half of
@@ -2426,10 +2464,10 @@ export class GokoView extends ItemView {
   }
 
   /** The session state the wall painted with, for the diagnostics command. */
-  diagnosticState(): { grid: string; unloadable: Array<[string, string]>; filtered: boolean } {
+  diagnosticState(): { grid: string; refuses: RefusesCover; filtered: boolean } {
     return {
       grid: this.activeGrid().name,
-      unloadable: [...this.unloadable.entries()],
+      refuses: this.refusesCover,
       filtered: !isFilterEmpty(this.activeFilter()),
     };
   }
@@ -2543,7 +2581,7 @@ export class GokoView extends ItemView {
   private previewUrl(path: string): string {
     const record = this.plugin.index.get(path);
     if (!record) return "";
-    const [tile] = buildTiles([record], this.plugin.archiver.cache);
+    const [tile] = buildTiles([record], this.plugin.archiver.cache, this.refusesCover);
     const preview = tile ? previewOf(tile) : null;
     return preview ? resourceUrl(this.app.vault, preview.path, preview.remote) : "";
   }
@@ -2787,7 +2825,12 @@ export class GokoView extends ItemView {
     if (this.showAll) return this.facets;
     const hits = this.searchHitsNow();
     const records = this.plugin.index.records().filter((record) => hits.has(record.path));
-    return buildTiles(records, this.plugin.archiver.cache, this.unloadable);
+    return buildTiles(records, this.plugin.archiver.cache, this.refusesCover);
+  }
+
+  /** Every picture of a clipping that can be shown, for a reel. */
+  private reelOf(model: TileModel): TileModel[] {
+    return tilesForRecord(model.record, this.plugin.archiver.cache, this.refusesCover);
   }
 
   private currentPlace(): WallPlace {
@@ -3130,7 +3173,7 @@ export class GokoView extends ItemView {
   private repaintTile(path: string): void {
     const record = this.plugin.index.get(path);
     if (!record) return;
-    const [model] = buildTiles([record], this.plugin.archiver.cache);
+    const [model] = buildTiles([record], this.plugin.archiver.cache, this.refusesCover);
     if (model) this.grid?.replaceTile(path, model);
   }
 
@@ -5727,7 +5770,7 @@ export class GokoView extends ItemView {
         const tiles = buildTiles(
           this.plugin.index.records(),
           this.plugin.archiver.cache,
-          this.unloadable
+          this.refusesCover
         );
         const defs = this.allDefs(tiles);
         return {

@@ -19,7 +19,7 @@ function base() {
     registered: ["Gaming"],
     records: [onimusha],
     cache: new MediaCache(),
-    unloadable: [] as Array<[string, string]>,
+    refuses: () => false,
     filtered: false,
   };
 }
@@ -37,16 +37,20 @@ describe("buildDiagnostics", () => {
     expect(report).toContain("0 in this grid");
   });
 
-  it("shows a dropped cover with its media and cache state", () => {
-    const signature = buildTiles([onimusha], new MediaCache())[0].signature;
-    const report = buildDiagnostics({ ...base(), unloadable: [["Clippings/O.md", signature]] });
-    expect(report).toContain('DROPPED: "Clippings/O.md"');
+  it("shows a cover that failed, what the card shows instead, and its media", () => {
+    const [first] = buildTiles([onimusha], new MediaCache());
+    const report = buildDiagnostics({ ...base(), refuses: (tile) => tile.signature === first.signature });
+    expect(report).toContain("1 in this grid, 1 tiled");
+    expect(report).toContain(
+      'FAILED: "Clippings/O.md" could not show image local Attachments/Clippings/32814825d7a3-maxresdefault.jpg' +
+        " -> image remote https://img.youtube.com/vi/VK4FwpKMBho/maxresdefault.jpg"
+    );
     expect(report).toContain("media video https://www.youtube.com/embed/VK4FwpKMBho [no cache entry]");
     expect(report).toContain("media image Attachments/Clippings/32814825d7a3-maxresdefault.jpg [no cache entry]");
   });
 
-  it("a stale unloadable signature does not hide the tile", () => {
-    const report = buildDiagnostics({ ...base(), unloadable: [["Clippings/O.md", "stale"]] });
+  it("does not report a failure of a cover the card no longer has", () => {
+    const report = buildDiagnostics({ ...base(), refuses: (tile) => tile.signature === "stale" });
     expect(report).toContain("ok:");
   });
 
