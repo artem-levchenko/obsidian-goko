@@ -300,6 +300,16 @@ export interface VisionImage {
 }
 
 /**
+ * The most a reply may run to, thinking included. Current models think before
+ * they answer unless told otherwise, and what they think counts against this:
+ * at the 400 that a summary and five tags fit in, one could stop before its
+ * first word. It is a ceiling, and only what is written is billed, so it
+ * leaves plenty of room. How hard to think is not said here, because older
+ * models refuse a request that names an effort.
+ */
+const MAX_REPLY_TOKENS = 4096;
+
+/**
  * The request body for an HTTP provider. Without a picture the message is
  * text alone, which is how an article with a remote or missing cover goes.
  */
@@ -323,7 +333,7 @@ export function buildRequest(
       },
       body: {
         model: settings.model,
-        max_tokens: 400,
+        max_tokens: MAX_REPLY_TOKENS,
         messages: [{ role: "user", content }],
       },
     };
@@ -344,7 +354,8 @@ export function buildRequest(
     },
     body: {
       model: settings.model,
-      max_tokens: 400,
+      // The name every current model takes; those that think refuse max_tokens.
+      max_completion_tokens: MAX_REPLY_TOKENS,
       messages: [{ role: "user", content }],
     },
   };
@@ -509,21 +520,42 @@ export function clampConcurrency(value: unknown): number {
 }
 
 export const DEFAULT_MODELS: Record<VisionProvider, string> = {
-  openai: "gpt-4o-mini",
-  anthropic: "claude-haiku-4-5-20251001",
+  openai: "gpt-6-luna",
+  anthropic: "claude-haiku-5-5",
   "claude-cli": "sonnet",
 };
 
 /**
+ * What the defaults were in earlier versions. Picking a provider saves its
+ * default, so a vault set up back then still names one of these, although
+ * nobody chose it. OpenAI shuts gpt-4o-mini down on 14 January 2027.
+ */
+const FORMER_DEFAULTS: Readonly<Record<string, VisionProvider>> = {
+  "gpt-4o-mini": "openai",
+  "claude-haiku-4-5-20251001": "anthropic",
+};
+
+/**
+ * The model a vault goes on with: today's default where it still holds an
+ * earlier one, and otherwise the name it has. Someone who wants an older
+ * model can still have it by its short name, such as claude-haiku-4-5.
+ */
+export function settledModel(model: string, provider: VisionProvider | ""): string {
+  if (!provider || FORMER_DEFAULTS[model.trim()] !== provider) return model;
+  return DEFAULT_MODELS[provider];
+}
+
+/**
  * The model to hold once the provider becomes `next`.
  *
- * A model name belongs to a provider, and the defaults are the names known
- * to belong to one, so one of them gives way to the new provider's own. So
- * does no name at all, which is what a vault holds before any provider has
- * been picked. A name typed by hand is kept, as it always was.
+ * A model name belongs to a provider, and the defaults, today's and earlier
+ * ones, are the names known to belong to one, so one of them gives way to the
+ * new provider's own. So does no name at all, which is what a vault holds
+ * before any provider has been picked. A name typed by hand is kept, as it
+ * always was.
  */
 export function modelAfterSwitch(model: string, next: VisionProvider): string {
   const held = model.trim();
-  if (!held || Object.values(DEFAULT_MODELS).includes(held)) return DEFAULT_MODELS[next];
+  if (!held || held in FORMER_DEFAULTS || Object.values(DEFAULT_MODELS).includes(held)) return DEFAULT_MODELS[next];
   return model;
 }

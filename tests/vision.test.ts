@@ -20,6 +20,7 @@ import {
   parseCliResult,
   parseResponse,
   pickImage,
+  settledModel,
   toAnnotation,
   vocabularyOf,
 } from "../src/core/vision";
@@ -298,6 +299,16 @@ describe("buildRequest", () => {
     expect(body.messages[0].content[1].type).toBe("text");
   });
 
+  it("leaves room for a model that thinks before it answers", () => {
+    type Limits = { max_tokens?: number; max_completion_tokens?: number };
+    const anthropic = buildRequest({ ...base, provider: "anthropic" }, "P", image).body as Limits;
+    expect(anthropic.max_tokens).toBeGreaterThanOrEqual(4000);
+    // OpenAI's thinking models refuse a request that carries max_tokens.
+    const openai = buildRequest({ ...base, provider: "openai" }, "P", image).body as Limits;
+    expect(openai.max_completion_tokens).toBeGreaterThanOrEqual(4000);
+    expect(openai).not.toHaveProperty("max_tokens");
+  });
+
   it("shapes an OpenAI chat call with a data URL at low detail", () => {
     const req = buildRequest({ ...base, provider: "openai" }, "P", image);
     expect(req.url).toContain("openai.com");
@@ -319,6 +330,12 @@ describe("buildRequest", () => {
 describe("extractText", () => {
   it("reads an Anthropic reply", () => {
     expect(extractText("anthropic", { content: [{ type: "text", text: "hi" }] })).toBe("hi");
+  });
+
+  it("reads past the thinking an Anthropic reply begins with", () => {
+    const content = [{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text: "hi" }];
+    expect(extractText("anthropic", { content })).toBe("hi");
+    expect(extractText("anthropic", { content: content.slice(0, 1), stop_reason: "max_tokens" })).toBeNull();
   });
 
   it("reads an OpenAI reply", () => {
@@ -474,7 +491,27 @@ describe("modelAfterSwitch", () => {
     expect(modelAfterSwitch(DEFAULT_MODELS.anthropic, "claude-cli")).toBe(DEFAULT_MODELS["claude-cli"]);
   });
 
+  it("swaps a default from an earlier version too", () => {
+    expect(modelAfterSwitch("gpt-4o-mini", "anthropic")).toBe(DEFAULT_MODELS.anthropic);
+    expect(modelAfterSwitch("claude-haiku-4-5-20251001", "openai")).toBe(DEFAULT_MODELS.openai);
+  });
+
   it("keeps a model typed by hand", () => {
     expect(modelAfterSwitch("vision-model-7b", "anthropic")).toBe("vision-model-7b");
+  });
+});
+
+describe("settledModel", () => {
+  it("moves a vault from an earlier default to today's", () => {
+    expect(settledModel("gpt-4o-mini", "openai")).toBe(DEFAULT_MODELS.openai);
+    expect(settledModel(" claude-haiku-4-5-20251001 ", "anthropic")).toBe(DEFAULT_MODELS.anthropic);
+  });
+
+  it("keeps every other name, and every name while no provider is picked", () => {
+    expect(settledModel("claude-haiku-4-5", "anthropic")).toBe("claude-haiku-4-5");
+    expect(settledModel("gpt-4o-mini", "anthropic")).toBe("gpt-4o-mini");
+    expect(settledModel("gpt-4o-mini", "")).toBe("gpt-4o-mini");
+    expect(settledModel("sonnet", "claude-cli")).toBe("sonnet");
+    expect(settledModel("", "openai")).toBe("");
   });
 });

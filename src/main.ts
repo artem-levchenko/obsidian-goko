@@ -31,6 +31,7 @@ import { GokoSettings, DEFAULT_SETTINGS, LEGACY_KEY_SECRET } from "./core/settin
 import { GUIDE_PATH, guideMarkdown, guideOwed, guideStep } from "./core/guide";
 import { isStage } from "./core/density";
 import { settledRules } from "./core/rules";
+import { settledModel } from "./core/vision";
 import { describesOnLanding, isArrivalMode } from "./core/arrivals";
 import {
   PLAIN_FOLDER_ICON,
@@ -1053,6 +1054,7 @@ export default class GokoPlugin extends Plugin {
     if (!isStage(this.settings.tileSize)) this.settings.tileSize = DEFAULT_SETTINGS.tileSize;
     if (!isArrivalMode(this.settings.aiArrivals)) this.settings.aiArrivals = DEFAULT_SETTINGS.aiArrivals;
     this.settings.domainRules = settledRules(this.settings.domainRules ?? "");
+    this.settings.aiModel = settledModel(this.settings.aiModel ?? "", this.settings.aiProvider);
     await this.moveKeyToKeychain(data);
     // What the mode was when the settings were read, so the first save after
     // load is not mistaken for someone switching it.

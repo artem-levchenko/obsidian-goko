@@ -707,7 +707,7 @@ export class GokoSettingTab extends PluginSettingTab {
       visible: () => cli() && !alias(),
       render: (setting) => {
         setting.addText((text) => {
-          text.setPlaceholder("claude-sonnet-5").setValue(settings.aiModel);
+          text.setPlaceholder("claude-sonnet-5-6").setValue(settings.aiModel);
           text.onChange((value) => {
             settings.aiModel = value.trim();
             void this.plugin.saveSettings();
