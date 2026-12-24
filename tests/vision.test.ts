@@ -302,10 +302,10 @@ describe("buildRequest", () => {
   it("leaves room for a model that thinks before it answers", () => {
     type Limits = { max_tokens?: number; max_completion_tokens?: number };
     const anthropic = buildRequest({ ...base, provider: "anthropic" }, "P", image).body as Limits;
-    expect(anthropic.max_tokens).toBeGreaterThanOrEqual(4000);
+    expect(anthropic.max_tokens).toBe(16_000);
     // OpenAI's thinking models refuse a request that carries max_tokens.
     const openai = buildRequest({ ...base, provider: "openai" }, "P", image).body as Limits;
-    expect(openai.max_completion_tokens).toBeGreaterThanOrEqual(4000);
+    expect(openai.max_completion_tokens).toBe(16_000);
     expect(openai).not.toHaveProperty("max_tokens");
   });
 

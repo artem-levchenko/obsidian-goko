@@ -11,11 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Links in the README and the author link in the plugin's manifest point at github.com/artem-levchenko: the GitHub account was renamed from artem-levchenko-2.
 - AI descriptions with your own API key use newer models by default: Claude
-  Haiku 5.5 with Anthropic, at about a tenth of the old model's price, and
-  GPT-6 Luna with OpenAI, which shuts the old default, gpt-4o-mini, down on
-  14 January 2027. If you never changed the model, Goko moves you to the new
-  one; a model you typed yourself stays. Claude Code picks its own latest
-  model, as before.
+  Haiku 5.5 with Anthropic, at a tenth of the old model's price per token,
+  and GPT-6 Luna with OpenAI. OpenAI shuts the old default, gpt-4o-mini,
+  down on 14 January 2027. If Goko still has the old default, it moves you
+  to the new one; to stay on Haiku 4.5, type `claude-haiku-4-5`. Any other
+  model you typed yourself stays, so if yours is gpt-4o, gpt-4.1 or
+  gpt-4.1-mini, change it before the same day, when they stop too. Claude
+  Code picks its own latest model, as before.
 
 ### Fixed
 

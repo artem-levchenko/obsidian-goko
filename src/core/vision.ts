@@ -304,10 +304,11 @@ export interface VisionImage {
  * they answer unless told otherwise, and what they think counts against this:
  * at the 400 that a summary and five tags fit in, one could stop before its
  * first word. It is a ceiling, and only what is written is billed, so it
- * leaves plenty of room. How hard to think is not said here, because older
- * models refuse a request that names an effort.
+ * leaves plenty of room, up to what gpt-4o still accepts (16,384). How hard to
+ * think is not said here, because older models refuse a request that names an
+ * effort.
  */
-const MAX_REPLY_TOKENS = 4096;
+const MAX_REPLY_TOKENS = 16_000;
 
 /**
  * The request body for an HTTP provider. Without a picture the message is
