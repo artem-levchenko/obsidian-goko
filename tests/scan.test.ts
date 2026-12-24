@@ -456,6 +456,25 @@ describe("bodyText", () => {
   });
 });
 
+describe("scanClipping excerpt", () => {
+  const excerpt = (body: string) => scanClipping("Clippings/E.md", { title: "E" }, body).excerpt;
+
+  it("leaves out the path of an embedded picture or video, which nobody reads", () => {
+    expect(excerpt("![[Attachments/Clippings/32814825d7a3-maxresdefault.jpg]]\n")).toBe("");
+    expect(excerpt("Before\n![[a.png|300]]\n![[clip.mp4|300x200]]\nafter")).toBe("Before after");
+  });
+
+  it("keeps a label and an embedded note, which a person wrote", () => {
+    expect(excerpt("![[a.png|hero shot]]")).toBe("hero shot");
+    expect(excerpt("![[Some note]] and [[a.png]]")).toBe("Some note and a.png");
+  });
+
+  it("leaves the path in the haystack, so the note is found by its file", () => {
+    const record = scanClipping("Clippings/E.md", { title: "E" }, "![[pelican.jpg]]");
+    expect(record.haystack).toContain("pelican.jpg");
+  });
+});
+
 describe("scanClipping body indexing", () => {
   const body = [
     "---",

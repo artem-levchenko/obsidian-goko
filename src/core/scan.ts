@@ -74,6 +74,8 @@ const ARIA_LABEL = /\baria-label\s*=\s*["']([^"']*)["']/i;
 const MD_LOCAL_EMBED = /!\[([^\]]*)\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)/g;
 /** `![[path]]`, `![[path|label]]`, `![[path#heading]]`: an embed of a file in the vault. */
 const WIKI_EMBED = /!\[\[([^\]|#]+)(?:[#|]([^\]]*))?\]\]/g;
+/** The label that gives an embedded picture its width, `300` or `300x200`. */
+const EMBED_SIZE = /^\s*\d+(?:x\d+)?\s*$/;
 const FENCED_CODE = /(^|\n)(```|~~~)[\s\S]*?\n\2[ \t]*(?=\n|$)/g;
 
 /**
@@ -150,6 +152,23 @@ export function plainProse(rest: string): string {
     .replace(MD_MARKS, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * The note without the paths of the pictures and videos it embeds as
+ * wikilinks.
+ *
+ * An embed is flattened to its label, or to the path of its file, which is
+ * worth finding a note by and is not worth reading: a card whose only
+ * picture was deleted showed `Attachments/Clippings/32814825d7a3
+ * maxresdefault.jpg` under its title. A label stays unless it is a size, and
+ * so does the name of an embedded note: both are words a person wrote.
+ */
+function withoutMediaEmbeds(text: string): string {
+  return text.replace(WIKI_EMBED, (embed, target: string, label: string | undefined) => {
+    if (!kindForExtension(extensionOf(target.trim()))) return embed;
+    return label && !EMBED_SIZE.test(label) ? label : " ";
+  });
 }
 
 function isRemote(url: string): boolean {
@@ -413,14 +432,18 @@ export function scanClipping(
   // short, they are about the picture, and a hit in either is a better answer
   // than the same word deep in an article's prose.
   const prose = [...asStringArray(frontmatter[NOTE_KEY]), ...asStringArray(frontmatter[SUMMARY_KEY])];
-  // Flattened once and read twice: lowercased and capped for matching,
-  // trimmed short and left alone for showing.
+  // Flattened once and read twice, lowercased and capped for matching,
+  // trimmed short and left alone for showing, unless the note embeds a file:
+  // see withoutMediaEmbeds.
   const flattened = plainProse(splitFrontmatter(body).rest);
   const haystack = [title, description, domainOf(source), ...categories, ...prose]
     .join(" ")
     .toLowerCase()
     .concat(" ", flattened.slice(0, BODY_BUDGET).toLowerCase());
-  const excerpt = flattened.slice(0, EXCERPT_BUDGET);
+  const unillustrated = withoutMediaEmbeds(clean);
+  const shown =
+    unillustrated === clean ? flattened : plainProse(splitFrontmatter(unillustrated).rest);
+  const excerpt = shown.slice(0, EXCERPT_BUDGET);
 
   const cover = str(frontmatter.cover);
   const grid = str(frontmatter.grid);

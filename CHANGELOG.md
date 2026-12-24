@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   your vault. When the file comes back, or sync brings it after its note,
   the card shows it again. A folder's card does the same with the covers it
   is made of.
+- A card with no picture no longer shows the file path of a picture its
+  note embeds in place of the note's text.
 
 ## [1.0.12] - 2026-10-26
 
